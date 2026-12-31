@@ -29,4 +29,13 @@ class MidtransService
             return null;
         }
     }
+
+    public function cancelTransaction($orderId)
+    {
+        try {
+            return Transaction::cancel($orderId);
+        } catch (\Exception $e) {
+            return null;
+        }
+    }
 }

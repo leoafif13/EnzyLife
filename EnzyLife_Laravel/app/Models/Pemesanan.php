@@ -52,26 +52,45 @@ class Pemesanan extends Model
             $midtrans = new \App\Services\MidtransService();
 
             foreach ($pendingOrders as $pemesanan) {
-                // If it is older than 24 hours, automatically cancel it directly
-                if ($pemesanan->created_at->lt(now()->subDay())) {
-                    $pemesanan->update([
-                        'status_pemesanan' => 'DIBATALKAN',
-                    ]);
-                    continue;
-                }
-
-                // Otherwise, check status in real-time on Midtrans sandbox
                 $pembayaran = $pemesanan->pembayaran;
+
+                // 1. Cek status real-time di Midtrans terlebih dahulu (termasuk jika VA sudah dibayar!)
                 if ($pembayaran && $pembayaran->midtrans_order_id) {
                     $statusResponse = $midtrans->getStatus($pembayaran->midtrans_order_id);
                     if ($statusResponse) {
                         $txStatus = strtolower($statusResponse->transaction_status ?? 'pending');
-                        if (in_array($txStatus, ['expire', 'cancel', 'deny'])) {
+
+                        if (in_array($txStatus, ['settlement', 'capture'], true)) {
+                            $pemesanan->update([
+                                'status_pemesanan' => 'DIPROSES',
+                            ]);
+                            $pembayaran->update([
+                                'status_pembayaran' => 'SUDAH_DIBAYAR',
+                                'tanggal_pembayaran' => now(),
+                            ]);
+                            continue;
+                        }
+
+                        if ($txStatus === 'pending' && $pembayaran->status_pembayaran === 'BELUM_DIBAYAR') {
+                            $pembayaran->update([
+                                'status_pembayaran' => 'PENDING',
+                            ]);
+                        }
+
+                        if ($txStatus === 'expire') {
                             $pemesanan->update([
                                 'status_pemesanan' => 'DIBATALKAN',
                             ]);
+                            continue;
                         }
                     }
+                }
+
+                // 2. Jika sudah lewat 24 jam dan belum dibayar, batalkan otomatis
+                if ($pemesanan->created_at && $pemesanan->created_at->lt(now()->subDay())) {
+                    $pemesanan->update([
+                        'status_pemesanan' => 'DIBATALKAN',
+                    ]);
                 }
             }
         } catch (\Exception $e) {

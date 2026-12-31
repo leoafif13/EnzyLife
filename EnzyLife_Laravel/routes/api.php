@@ -47,7 +47,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::post('/checkout', [CheckoutController::class, 'checkout']);
         Route::get('/orders', [CheckoutController::class, 'history']);
+        Route::get('/orders/status-check', [CheckoutController::class, 'statusCheck']);
         Route::post('/orders/{id}/pay', [CheckoutController::class, 'pay']);
+        Route::post('/orders/{id}/resume-payment', [CheckoutController::class, 'resumePayment']);
         Route::post('/orders/{id}/cancel', [CheckoutController::class, 'cancel']);
 
         Route::post('/review', [ReviewController::class, 'store']);
@@ -75,6 +77,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/routines/{id}/checkin', [RoutineTrackerController::class, 'uncheckin']);
         Route::get('/routines/weekly-recap', [RoutineTrackerController::class, 'weeklyRecap']);
         Route::post('/routines/weekly-recap/submit', [RoutineTrackerController::class, 'submitRecap']);
+        Route::put('/routines/reminder-time', [RoutineTrackerController::class, 'updateReminderTime']);
+        Route::post('/routines/restart-cycle', [RoutineTrackerController::class, 'restartCycle']);
         Route::post('/routines/simulate-progress', [RoutineTrackerController::class, 'simulateProgress']);
     });
 });

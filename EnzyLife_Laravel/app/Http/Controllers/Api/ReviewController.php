@@ -11,6 +11,160 @@ use App\Models\ProductTracker;
 
 class ReviewController extends Controller
 {
+    /**
+     * Daftar kata & frasa terlarang (SARA, ujaran kebencian, kata kasar, pelecehan).
+     */
+    private const FORBIDDEN_PATTERNS = [
+        // Frasa ujaran kebencian & SARA
+        'ujaran\s+kebencian',
+        'agama\s+sesat',
+        'aliran\s+sesat',
+        'kristen\s+sesat',
+        'islam\s+sesat',
+        'anti\s+islam',
+        'anti\s+kristen',
+        'anti\s+katolik',
+        'anti\s+hindu',
+        'anti\s+budha',
+        'anti\s+cina',
+        'dasar\s+cina',
+        'cina\s+babi',
+        'cina\s+bangsat',
+        'yahudi\s+laknat',
+        'haram\s+jadah',
+        'anak\s+haram',
+        'bakar\s+hidup',
+        // Kata tunggal SARA & kebencian
+        'sara',
+        'rasis',
+        'rasisme',
+        'kafir',
+        'kapir',
+        'negro',
+        'nigger',
+        'chink',
+        // Kata kasar & umpatan
+        'anjing',
+        'anjir',
+        'anjrit',
+        'anying',
+        'anjg',
+        'ajg',
+        'babi',
+        'bangsat',
+        'bgst',
+        'bajingan',
+        'keparat',
+        'brengsek',
+        'kampret',
+        'kunyuk',
+        'monyet',
+        'bedebah',
+        'celeng',
+        'asu',
+        'jancok',
+        'jancuk',
+        'dancok',
+        'cuk',
+        'cok',
+        'kontol',
+        'kntl',
+        'memek',
+        'mmk',
+        'ngentot',
+        'entot',
+        'peju',
+        'perek',
+        'pelacur',
+        'lonte',
+        'jablay',
+        'sundal',
+        'bego',
+        'bodoh',
+        'goblok',
+        'goblog',
+        'tolol',
+        'idiot',
+        'dungu',
+        'sinting',
+        'geblek',
+        'taik',
+        'sialan',
+        'fuck',
+        'shit',
+        'bitch',
+        'asshole',
+        'bastard',
+        // Pelecehan & cabul
+        'pelecehan',
+        'perkosa',
+        'pemerkosa',
+        'mesum',
+        'cabul',
+        'sange',
+        'bokep',
+        'porno',
+        'bugil',
+        'telanjang',
+        'nenen',
+        'toket',
+        'pentil',
+        'titit',
+        'peler',
+        'jembut',
+    ];
+
+    private function containsForbiddenContent(?string $text): bool
+    {
+        if ($text === null || trim($text) === '') {
+            return false;
+        }
+
+        $lower = mb_strtolower($text, 'UTF-8');
+        // Normalisasi leet-speak umum & huruf berulang (>= 3x menjadi 1x)
+        $leetNormalized = strtr($lower, [
+            '0' => 'o',
+            '1' => 'i',
+            '3' => 'e',
+            '4' => 'a',
+            '5' => 's',
+            '@' => 'a',
+            '$' => 's',
+        ]);
+
+        $candidates = [
+            $lower,
+            preg_replace('/(.)\1{2,}/u', '$1', $lower),
+            $leetNormalized,
+            preg_replace('/(.)\1{2,}/u', '$1', $leetNormalized),
+        ];
+
+        $pattern = '/\b(?:' . implode('|', self::FORBIDDEN_PATTERNS) . ')\b/iu';
+
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate) && preg_match($pattern, $candidate)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function resolveSentiment(?string $sentimentLabel, int $rating): string
+    {
+        if (in_array($sentimentLabel, ['positif', 'netral', 'negatif'], true)) {
+            return $sentimentLabel;
+        }
+
+        if ($rating >= 4) {
+            return 'positif';
+        }
+        if ($rating === 3) {
+            return 'netral';
+        }
+        return 'negatif';
+    }
+
     public function store(Request $request)
     {
         $request->validate([
@@ -21,6 +175,16 @@ class ReviewController extends Controller
             'komentar_pengiriman' => 'nullable|string',
             'tracker_id' => 'nullable|exists:product_trackers,id',
         ]);
+
+        if (
+            $this->containsForbiddenContent($request->komentar_aroma) ||
+            $this->containsForbiddenContent($request->komentar_pengiriman)
+        ) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Komentar tidak boleh mengandung unsur SARA, ujaran kebencian, kata kasar, atau pelecehan.',
+            ], 422);
+        }
 
         $pemesanan = Pemesanan::findOrFail(
             $request->pemesanan_id
@@ -126,11 +290,23 @@ class ReviewController extends Controller
         ]);
     }
 
+    private function formatReviewComment(Review $review): array
+    {
+        return [
+            'nama_user' => $review->user->name ?? 'Anonim',
+            'rating' => $review->rating,
+            'komentar' => $review->komentar_aroma,
+            'komentar_pengiriman' => $review->komentar_pengiriman,
+            'tanggal' => $review->created_at ? $review->created_at->format('d-m-Y') : '',
+            'is_verified' => (bool) $review->is_verified,
+        ];
+    }
+
     public function sentimentByProduct($produkId)
     {
         $reviews = Review::with('user')
             ->where('produk_id', $produkId)
-            ->whereNotNull('sentiment_label')
+            ->orderBy('created_at', 'desc')
             ->get();
 
         $total = $reviews->count();
@@ -150,9 +326,20 @@ class ReviewController extends Controller
             ]);
         }
 
-        $positif = $reviews->where('sentiment_label', 'positif')->count();
-        $netral = $reviews->where('sentiment_label', 'netral')->count();
-        $negatif = $reviews->where('sentiment_label', 'negatif')->count();
+        $grouped = [
+            'positif' => [],
+            'netral' => [],
+            'negatif' => [],
+        ];
+
+        foreach ($reviews as $review) {
+            $bucket = $this->resolveSentiment($review->sentiment_label, (int) $review->rating);
+            $grouped[$bucket][] = $this->formatReviewComment($review);
+        }
+
+        $positif = count($grouped['positif']);
+        $netral = count($grouped['netral']);
+        $negatif = count($grouped['negatif']);
 
         return response()->json([
             'total' => $total,
@@ -161,43 +348,7 @@ class ReviewController extends Controller
             'netral' => round(($netral / $total) * 100, 1),
             'negatif' => round(($negatif / $total) * 100, 1),
 
-            'comments' => [
-                'positif' => $reviews
-                    ->where('sentiment_label', 'positif')
-                    ->map(fn ($review) => [
-                        'nama_user' => $review->user->name ?? 'Anonim',
-                        'rating' => $review->rating,
-                        'komentar' => $review->komentar_aroma,
-                        'komentar_pengiriman' => $review->komentar_pengiriman,
-                        'tanggal' => $review->created_at->format('d-m-Y'),
-                        'is_verified' => (bool) $review->is_verified,
-                    ])
-                    ->values(),
-
-                'netral' => $reviews
-                    ->where('sentiment_label', 'netral')
-                    ->map(fn ($review) => [
-                        'nama_user' => $review->user->name ?? 'Anonim',
-                        'rating' => $review->rating,
-                        'komentar' => $review->komentar_aroma,
-                        'komentar_pengiriman' => $review->komentar_pengiriman,
-                        'tanggal' => $review->created_at->format('d-m-Y'),
-                        'is_verified' => (bool) $review->is_verified,
-                    ])
-                    ->values(),
-
-                'negatif' => $reviews
-                    ->where('sentiment_label', 'negatif')
-                    ->map(fn ($review) => [
-                        'nama_user' => $review->user->name ?? 'Anonim',
-                        'rating' => $review->rating,
-                        'komentar' => $review->komentar_aroma,
-                        'komentar_pengiriman' => $review->komentar_pengiriman,
-                        'tanggal' => $review->created_at->format('d-m-Y'),
-                        'is_verified' => (bool) $review->is_verified,
-                    ])
-                    ->values(),
-            ]
+            'comments' => $grouped,
         ]);
     }
 
@@ -205,7 +356,7 @@ class ReviewController extends Controller
     {
         $reviews = Review::with('user')
             ->where('produk_id', $produkId)
-            ->whereNotNull('sentiment_label')
+            ->orderBy('created_at', 'desc')
             ->get();
 
         $total = $reviews->count();
@@ -227,9 +378,20 @@ class ReviewController extends Controller
             ]);
         }
 
-        $positif = $reviews->where('sentiment_label', 'positif')->count();
-        $netral = $reviews->where('sentiment_label', 'netral')->count();
-        $negatif = $reviews->where('sentiment_label', 'negatif')->count();
+        $grouped = [
+            'positif' => [],
+            'netral' => [],
+            'negatif' => [],
+        ];
+
+        foreach ($reviews as $review) {
+            $bucket = $this->resolveSentiment($review->sentiment_label, (int) $review->rating);
+            $grouped[$bucket][] = $this->formatReviewComment($review);
+        }
+
+        $positif = count($grouped['positif']);
+        $netral = count($grouped['netral']);
+        $negatif = count($grouped['negatif']);
 
         return response()->json([
             'average_rating' => round(
@@ -243,43 +405,7 @@ class ReviewController extends Controller
             'netral' => round(($netral / $total) * 100, 1),
             'negatif' => round(($negatif / $total) * 100, 1),
 
-            'comments' => [
-                'positif' => $reviews
-                    ->where('sentiment_label', 'positif')
-                    ->map(fn ($review) => [
-                        'nama_user' => $review->user->name ?? 'Anonim',
-                        'rating' => $review->rating,
-                        'komentar' => $review->komentar_aroma,
-                        'komentar_pengiriman' => $review->komentar_pengiriman,
-                        'tanggal' => $review->created_at->format('d-m-Y'),
-                        'is_verified' => (bool) $review->is_verified,
-                    ])
-                    ->values(),
-
-                'netral' => $reviews
-                    ->where('sentiment_label', 'netral')
-                    ->map(fn ($review) => [
-                        'nama_user' => $review->user->name ?? 'Anonim',
-                        'rating' => $review->rating,
-                        'komentar' => $review->komentar_aroma,
-                        'komentar_pengiriman' => $review->komentar_pengiriman,
-                        'tanggal' => $review->created_at->format('d-m-Y'),
-                        'is_verified' => (bool) $review->is_verified,
-                    ])
-                    ->values(),
-
-                'negatif' => $reviews
-                    ->where('sentiment_label', 'negatif')
-                    ->map(fn ($review) => [
-                        'nama_user' => $review->user->name ?? 'Anonim',
-                        'rating' => $review->rating,
-                        'komentar' => $review->komentar_aroma,
-                        'komentar_pengiriman' => $review->komentar_pengiriman,
-                        'tanggal' => $review->created_at->format('d-m-Y'),
-                        'is_verified' => (bool) $review->is_verified,
-                    ])
-                    ->values(),
-            ]
+            'comments' => $grouped,
         ]);
     }
 

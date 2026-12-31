@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'config/app_config.dart';
 import 'app_color.dart';
@@ -22,10 +23,26 @@ import 'edukasi/faq_page.dart';
 import 'profil/riwayat_belanja_page.dart';
 import 'widgets/page_header_card.dart';
 import 'splash_screen.dart';
+import 'services/notification_service.dart';
+import 'services/order_notification_watcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+final GlobalKey<ScaffoldMessengerState> appScaffoldMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Inisialisasi notifikasi lokal & aksi saat notifikasi pesanan diklik
+  await NotificationService.init();
+  NotificationService.onNotificationTap = (payload) {
+    if (payload != null && payload.startsWith('order_status:')) {
+      appNavigatorKey.currentState?.push(
+        MaterialPageRoute(builder: (_) => const RiwayatBelanjaScreen()),
+      );
+    }
+  };
 
   // Ambil token dari local storage
   final token = await AuthService.getToken();
@@ -47,6 +64,8 @@ class MyApp extends StatelessWidget {
     return MaterialApp(
       title: 'EnzyLife',
       debugShowCheckedModeBanner: false,
+      navigatorKey: appNavigatorKey,
+      scaffoldMessengerKey: appScaffoldMessengerKey,
       theme: ThemeData(
         colorSchemeSeed: const Color(0xFF4CAF50),
         useMaterial3: true,
@@ -68,7 +87,7 @@ class MainScreen extends StatefulWidget {
   State<MainScreen> createState() => _MainScreenState();
 }
 
-class _MainScreenState extends State<MainScreen> {
+class _MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   int _selectedIndex = 0;
   final List<bool> _activatedPages = [
   true,  // Beranda
@@ -77,6 +96,56 @@ class _MainScreenState extends State<MainScreen> {
   false, // Belanja
   false, // Profil
 ];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    NotificationService.requestPermission();
+    OrderNotificationWatcher.instance.onNotifiableStatusChanged = (event) {
+      // Pada Web/Chrome (yang tidak punya tray notifikasi Android), tampilkan banner langsung
+      if (kIsWeb) {
+        final isDikirim = event.status == 'DIKIRIM';
+        final text = isDikirim
+            ? '🚚 Pesanan #${event.orderId} (${event.productSummary}) sedang dikirim!'
+            : '🛍️ Pesanan #${event.orderId} (${event.productSummary}) sudah siap diambil!';
+        appScaffoldMessengerKey.currentState?.showSnackBar(
+          SnackBar(
+            content: Text(text),
+            backgroundColor: AppColors.green700,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 6),
+            action: SnackBarAction(
+              label: 'Lihat',
+              textColor: Colors.white,
+              onPressed: () {
+                appNavigatorKey.currentState?.push(
+                  MaterialPageRoute(
+                    builder: (_) => const RiwayatBelanjaScreen(),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      }
+    };
+    OrderNotificationWatcher.instance.start();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    OrderNotificationWatcher.instance.stop();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      OrderNotificationWatcher.instance.checkNow();
+    }
+  }
 
   void _onTabTap(int index) {
   setState(() {
@@ -406,7 +475,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               crossAxisCount: 2,
                               crossAxisSpacing: 12,
                               mainAxisSpacing: 12,
-                              childAspectRatio: 0.82,
+                              mainAxisExtent: 230,
                             ),
                         itemCount: _artikelList.length,
                         itemBuilder: (_, i) =>
@@ -659,6 +728,8 @@ class _ArtikelCard extends StatelessWidget {
                       ),
                       child: Text(
                         artikel.kategori,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 9,
                           fontWeight: FontWeight.w600,
@@ -667,20 +738,24 @@ class _ArtikelCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      artikel.judul,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF1A1A1A),
-                        height: 1.4,
+                    Expanded(
+                      child: Text(
+                        artikel.judul,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1A1A1A),
+                          height: 1.35,
+                        ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(height: 4),
                     const Text(
                       'Baca selengkapnya →',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,

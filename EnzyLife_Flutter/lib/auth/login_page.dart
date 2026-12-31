@@ -152,13 +152,19 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
     setState(() => _isLoading = true);
 
     try {
+      const webClientId =
+          '446261249929-lrlmjp2qmsieej3vbgd9r0pc44vfi1gf.apps.googleusercontent.com';
       final googleSignIn = GoogleSignIn(
-        clientId: kIsWeb ? '446261249929-lrlmjp2qmsieej3vbgd9r0pc44vfi1gf.apps.googleusercontent.com' : null,
-        serverClientId: '446261249929-lrlmjp2qmsieej3vbgd9r0pc44vfi1gf.apps.googleusercontent.com',
+        clientId: kIsWeb ? webClientId : null,
+        serverClientId: kIsWeb ? null : webClientId,
         scopes: ['email', 'profile'],
       );
 
-      await googleSignIn.signOut();
+      try {
+        await googleSignIn.signOut();
+      } catch (_) {
+        // Abaikan jika belum ada sesi Google sebelumnya
+      }
 
       final GoogleSignInAccount? googleUser = await googleSignIn.signIn();
 
@@ -228,9 +234,19 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
       }
     } catch (e) {
       if (!mounted) return;
+      final err = e.toString();
+      String message;
+      if (err.contains('ApiException: 10') || err.contains('DEVELOPER_ERROR')) {
+        message =
+            'Login Google Android gagal (kode 10): SHA-1 debug & package com.example.frontend belum terdaftar di Google Cloud Console.';
+      } else if (err.contains('ApiException: 7') || err.contains('network_error')) {
+        message = 'Koneksi internet bermasalah saat menghubungi Google.';
+      } else {
+        message = 'Terjadi kesalahan saat masuk Google: $e';
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Terjadi kesalahan saat masuk Google: $e'),
+          content: Text(message),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

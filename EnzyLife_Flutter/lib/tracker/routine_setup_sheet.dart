@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../app_color.dart';
 import '../services/api_service.dart';
+import '../widgets/enzy_time_picker.dart';
 
 class RoutineSetupSheet extends StatefulWidget {
   final int? pemesananId;
@@ -8,6 +9,7 @@ class RoutineSetupSheet extends StatefulWidget {
   final int? trackerId;
   final List<String>? productKategoriList;
   final List<String>? existingKategoriList;
+  final String? currentJamPengingat;
   final VoidCallback? onSuccess;
 
   const RoutineSetupSheet({
@@ -17,6 +19,7 @@ class RoutineSetupSheet extends StatefulWidget {
     this.trackerId,
     this.productKategoriList,
     this.existingKategoriList,
+    this.currentJamPengingat,
     this.onSuccess,
   });
 
@@ -26,10 +29,13 @@ class RoutineSetupSheet extends StatefulWidget {
 
 class _RoutineSetupSheetState extends State<RoutineSetupSheet> {
   late List<Map<String, dynamic>> _kategoriOptions;
+  late String _selectedJam;
+  bool _isLoading = false;
 
   @override
   void initState() {
     super.initState();
+    _selectedJam = widget.currentJamPengingat ?? '19:00';
     _initKategoriOptions();
   }
 
@@ -164,13 +170,18 @@ class _RoutineSetupSheetState extends State<RoutineSetupSheet> {
     }
   }
 
-  String _selectedJam = '19:00';
-  bool _isLoading = false;
-
   Future<void> _pickTime() async {
-    final time = await showTimePicker(
+    int initH = 19;
+    int initM = 0;
+    if (_selectedJam.contains(':')) {
+      final p = _selectedJam.split(':');
+      initH = int.tryParse(p[0]) ?? 19;
+      initM = int.tryParse(p[1]) ?? 0;
+    }
+
+    final time = await showEnzyTimePicker(
       context: context,
-      initialTime: const TimeOfDay(hour: 19, minute: 0),
+      initialTime: TimeOfDay(hour: initH, minute: initM),
     );
     if (time != null) {
       final h = time.hour.toString().padLeft(2, '0');
@@ -441,21 +452,23 @@ class _RoutineSetupSheetState extends State<RoutineSetupSheet> {
             }),
             const SizedBox(height: 14),
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Jam Pengingat Pintar',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.text1),
-                    ),
-                    Text(
-                      'Notifikasi gabungan hanya jika diperlukan',
-                      style: TextStyle(fontSize: 11.5, color: AppColors.text3),
-                    ),
-                  ],
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Jam Pengingat Pintar',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.text1),
+                      ),
+                      Text(
+                        'Notifikasi gabungan hanya jika diperlukan',
+                        style: TextStyle(fontSize: 11.5, color: AppColors.text3),
+                      ),
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 12),
                 OutlinedButton.icon(
                   onPressed: _pickTime,
                   icon: const Icon(Icons.access_time_rounded, size: 16),

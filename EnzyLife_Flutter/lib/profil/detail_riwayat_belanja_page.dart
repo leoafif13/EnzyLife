@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../config/app_config.dart';
 import '../app_color.dart';
 import '../widgets/sub_page_appbar.dart';
@@ -31,6 +32,12 @@ class _DetailRiwayatBelanjaPageState extends State<DetailRiwayatBelanjaPage> {
   void initState() {
     super.initState();
     _order = widget.order;
+    if (_order.metodePembayaran == 'ONLINE' &&
+        _order.statusPemesanan == 'MENUNGGU_PEMBAYARAN') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _reloadOrder();
+      });
+    }
   }
 
   static String _fmt(int price) => formatPrice(price);
@@ -332,7 +339,362 @@ class _DetailRiwayatBelanjaPageState extends State<DetailRiwayatBelanjaPage> {
     );
   }
 
-    Future<void> _processPayment() async {
+  void _showPaymentSuccessDialog() {
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: const BoxDecoration(
+                color: AppColors.green50,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.check_circle_outline_rounded,
+                size: 40,
+                color: AppColors.green500,
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Pembayaran Berhasil!',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppColors.text1,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Pembayaran untuk pesanan #${_order.id} berhasil dikonfirmasi. Pesanan Anda akan segera diproses.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: Colors.grey[600],
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () {
+                  Navigator.of(dialogCtx).pop();
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.green500,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: const Text(
+                  'OK',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleOnlinePayment({bool forceNewToken = false}) async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _isLoading = true);
+
+    try {
+      final prep = await ApiService.resumeOrderPayment(
+        _order.id,
+        forceNewToken: forceNewToken,
+      );
+
+      if (!mounted) return;
+
+      if (prep == null || prep['success'] != true) {
+        setState(() => _isLoading = false);
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              prep?['message'] ??
+                  'Gagal menyiapkan pembayaran. Silakan coba lagi.',
+            ),
+            backgroundColor: Colors.red[400],
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        );
+        return;
+      }
+
+      // 1. Jika VA/QRIS sudah terbayar di Midtrans, langsung konfirmasi tanpa buka Snap!
+      if (prep['already_paid'] == true) {
+        _hasPaid = true;
+        await _reloadOrder();
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        _showPaymentSuccessDialog();
+        return;
+      }
+
+      // 2. Jika sudah ada VA / kode pembayaran aktif (pending) dan belum minta ganti metode
+      if (prep['has_pending_payment'] == true && !forceNewToken) {
+        setState(() => _isLoading = false);
+        _showPendingPaymentSheet(prep);
+        return;
+      }
+
+      // 3. Buka Snap Midtrans dengan snap_token baru yang valid
+      final snapToken = (prep['snap_token'] as String?) ?? _order.snapToken;
+      if (snapToken == null || snapToken.isEmpty) {
+        setState(() => _isLoading = false);
+        messenger.showSnackBar(
+          SnackBar(
+            content: const Text('Token pembayaran tidak tersedia.'),
+            backgroundColor: Colors.red[400],
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        );
+        return;
+      }
+
+      await MidtransPayHelper.pay(snapToken, context: context);
+
+      final verifyRes = await ApiService.payOrder(_order.id, simulate: false);
+      if (!mounted) return;
+
+      if (verifyRes != null && verifyRes['success'] == true) {
+        _hasPaid = true;
+        await _reloadOrder();
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        _showPaymentSuccessDialog();
+      } else {
+        await _reloadOrder();
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              verifyRes?['message'] ??
+                  'Pembayaran belum diselesaikan atau masih menunggu transfer.',
+            ),
+            backgroundColor: Colors.orange[800],
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Terjadi kesalahan: $e'),
+          backgroundColor: Colors.red[400],
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
+    }
+  }
+
+  void _showPendingPaymentSheet(Map<String, dynamic> prep) {
+    final bank = (prep['bank'] as String?) ??
+        ((prep['payment_type'] as String?)?.toUpperCase() ?? 'PEMBAYARAN ONLINE');
+    final vaNumber = prep['va_number'] as String?;
+    final billerCode = prep['biller_code'] as String?;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => Container(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 16),
+                decoration: BoxDecoration(
+                  color: Colors.grey[300],
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+            const Text(
+              'Menunggu Penyelesaian Pembayaran',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: AppColors.text1,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              vaNumber != null
+                  ? 'Anda sudah memiliki nomor pembayaran aktif di Midtrans. Selesaikan pembayaran lalu tekan "Saya Sudah Bayar", atau pilih ulang metode pembayaran.'
+                  : 'Transaksi pembayaran sebelumnya masih berstatus menunggu di Midtrans. Tekan "Saya Sudah Bayar" untuk mengecek status, atau pilih ulang metode pembayaran.',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.text2,
+                height: 1.45,
+              ),
+            ),
+            if (vaNumber != null) ...[
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: AppColors.green50,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.green200),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Virtual Account / Kode Bayar ($bank)',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.green700,
+                      ),
+                    ),
+                    if (billerCode != null && billerCode.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Kode Perusahaan: $billerCode',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.text2,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SelectableText(
+                            vaNumber,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                              color: AppColors.text1,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: vaNumber));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: const Text('Nomor pembayaran disalin'),
+                                backgroundColor: AppColors.green700,
+                                behavior: SnackBarBehavior.floating,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.copy_rounded, size: 16),
+                          label: const Text('Salin'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppColors.green700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () async {
+                  Navigator.of(sheetCtx).pop();
+                  await _processPayment();
+                },
+                icon: const Icon(Icons.verified_outlined, size: 18),
+                label: const Text(
+                  'Saya Sudah Bayar (Cek Status)',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.green500,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  Navigator.of(sheetCtx).pop();
+                  await _handleOnlinePayment(forceNewToken: true);
+                },
+                icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                label: const Text(
+                  'Pilih Ulang Metode Pembayaran',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.green700,
+                  side: const BorderSide(color: AppColors.green500),
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _processPayment() async {
     setState(() => _isLoading = true);
     try {
       final res = await ApiService.payOrder(_order.id);
@@ -342,90 +704,9 @@ class _DetailRiwayatBelanjaPageState extends State<DetailRiwayatBelanjaPage> {
 
       if (res != null && res['success'] == true) {
         _hasPaid = true;
-        // Show success dialog
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 72,
-                  height: 72,
-                  decoration: const BoxDecoration(
-                    color: AppColors.green50,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.check_circle_outline_rounded,
-                    size: 40,
-                    color: AppColors.green500,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Pembayaran Berhasil!',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.text1,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Pembayaran untuk pesanan #${_order.id} berhasil dikonfirmasi. Pesanan Anda akan segera diproses.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: Colors.grey[600],
-                    height: 1.5,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.of(context).pop(); // pop dialog
-                      // Update local state to reflect paid status
-                      setState(() {
-                        _order = OrderModel(
-                          id: _order.id,
-                          totalHarga: _order.totalHarga,
-                          metodePembayaran: _order.metodePembayaran,
-                          jenisCod: _order.jenisCod,
-                          statusPemesanan: 'DIPROSES',
-                          createdAt: _order.createdAt,
-                          items: _order.items,
-                          isReviewed: _order.isReviewed,
-                          existingRating: _order.existingRating,
-                          existingComment: _order.existingComment,
-                          existingTags: _order.existingTags,
-                        );
-                      });
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.green500,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    child: const Text(
-                      'OK',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
+        await _reloadOrder();
+        if (!mounted) return;
+        _showPaymentSuccessDialog();
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -656,9 +937,7 @@ class _DetailRiwayatBelanjaPageState extends State<DetailRiwayatBelanjaPage> {
                               existingRating: item.existingRating,
                               existingComment: item.existingComment,
                               existingTags: item.existingTags,
-                              isPickup:
-                                  _order.metodePembayaran == 'COD' &&
-                                  _order.jenisCod == 'AMBIL_TEMPAT',
+                              isPickup: _order.jenisCod == 'AMBIL_TEMPAT',
                             ),
                           ),
                         );
@@ -801,40 +1080,7 @@ class _DetailRiwayatBelanjaPageState extends State<DetailRiwayatBelanjaPage> {
               if (canPay)
                 Expanded(
                   child: ElevatedButton(
-                    onPressed: _isLoading
-                        ? null
-                        : () async {
-                            final messenger = ScaffoldMessenger.of(context);
-                            if (_order.snapToken != null) {
-                              setState(() => _isLoading = true);
-                              await MidtransPayHelper.pay(_order.snapToken!, context: context);
-                              final verifyRes = await ApiService.payOrder(
-                                _order.id,
-                                simulate: false,
-                              );
-                              setState(() => _isLoading = false);
-                              if (verifyRes != null &&
-                                  verifyRes['success'] == true) {
-                                _reloadOrder();
-                              } else {
-                                messenger.showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      verifyRes?['message'] ??
-                                          'Pembayaran belum diselesaikan atau sedang diproses.',
-                                    ),
-                                    backgroundColor: Colors.orange[850],
-                                    behavior: SnackBarBehavior.floating,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                  ),
-                                );
-                              }
-                            } else {
-                              _processPayment();
-                            }
-                          },
+                    onPressed: _isLoading ? null : () => _handleOnlinePayment(),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.green500,
                       foregroundColor: Colors.white,
@@ -883,7 +1129,13 @@ class _DetailRiwayatBelanjaPageState extends State<DetailRiwayatBelanjaPage> {
         paymentText = 'COD';
       }
     } else {
-      paymentText = 'Transfer / Online';
+      if (_order.jenisCod == 'BAYAR_DI_RUMAH') {
+        paymentText = 'Transfer / Online (Diantar ke Rumah)';
+      } else if (_order.jenisCod == 'AMBIL_TEMPAT') {
+        paymentText = 'Transfer / Online (Ambil Sendiri di Lab)';
+      } else {
+        paymentText = 'Transfer / Online';
+      }
     }
 
     return PopScope(
@@ -1370,8 +1622,6 @@ class _DetailRiwayatBelanjaPageState extends State<DetailRiwayatBelanjaPage> {
                                                   item.existingComment,
                                               existingTags: item.existingTags,
                                               isPickup:
-                                                  order.metodePembayaran ==
-                                                      'COD' &&
                                                   order.jenisCod ==
                                                       'AMBIL_TEMPAT',
                                             ),
@@ -1414,8 +1664,6 @@ class _DetailRiwayatBelanjaPageState extends State<DetailRiwayatBelanjaPage> {
                                               productId: prod.id,
                                               productImage: prod.image,
                                               isPickup:
-                                                  order.metodePembayaran ==
-                                                      'COD' &&
                                                   order.jenisCod ==
                                                       'AMBIL_TEMPAT',
                                             ),

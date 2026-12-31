@@ -5,11 +5,15 @@ import '../services/api_service.dart';
 
 class WeeklyRecapDialog extends StatefulWidget {
   final int? trackerId;
+  final WeeklyRecapData? mockData;
+  final bool isSimulation;
   final VoidCallback? onCompleted;
 
   const WeeklyRecapDialog({
     super.key,
     this.trackerId,
+    this.mockData,
+    this.isSimulation = false,
     this.onCompleted,
   });
 
@@ -43,7 +47,49 @@ class _WeeklyRecapDialogState extends State<WeeklyRecapDialog> {
     super.dispose();
   }
 
+  WeeklyRecapData _buildDefaultMockRecap() {
+    return WeeklyRecapData(
+      siklusKe: 1,
+      tanggalMulai: 'Hari 1 (Awal Siklus)',
+      tanggalSelesai: 'Hari 7 (Akhir Siklus)',
+      totalMlTerpakai: 220.0,
+      stokSisaMl: 780.0,
+      prediksiSisaMinggu: 3.5,
+      canUnlockVerifiedReview: false,
+      items: [
+        WeeklyRecapItem(
+          routineId: 1,
+          kategoriNama: 'Kompor & Area Dapur',
+          tipeTarget: 'HARIAN',
+          totalCheckin: 6,
+          targetMin: 5,
+          targetMax: 7,
+          statusPencapaian: 'OPTIMAL',
+          estimasiMlTerpakai: 120.0,
+        ),
+        WeeklyRecapItem(
+          routineId: 2,
+          kategoriNama: 'Pel Lantai',
+          tipeTarget: 'MINGGUAN',
+          totalCheckin: 2,
+          targetMin: 2,
+          targetMax: 4,
+          statusPencapaian: 'TERCAPAI',
+          estimasiMlTerpakai: 100.0,
+        ),
+      ],
+    );
+  }
+
   Future<void> _loadRecap() async {
+    if (widget.isSimulation || widget.mockData != null) {
+      setState(() {
+        _recapData = widget.mockData ?? _buildDefaultMockRecap();
+        _isLoading = false;
+      });
+      return;
+    }
+
     setState(() => _isLoading = true);
     final data = await ApiService.getWeeklyRecap(trackerId: widget.trackerId);
     if (mounted) {
@@ -55,6 +101,23 @@ class _WeeklyRecapDialogState extends State<WeeklyRecapDialog> {
   }
 
   Future<void> _submitRecap({bool tandaiSelesai = false}) async {
+    if (widget.isSimulation || widget.mockData != null) {
+      setState(() => _isSubmitting = true);
+      await Future.delayed(const Duration(milliseconds: 300));
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+        Navigator.pop(context, true);
+        widget.onCompleted?.call();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Rekap evaluasi mingguan berhasil disimulasikan! (State preview) ✨'),
+            backgroundColor: AppColors.green700,
+          ),
+        );
+      }
+      return;
+    }
+
     setState(() => _isSubmitting = true);
     final res = await ApiService.submitWeeklyRecap(
       trackerId: widget.trackerId,

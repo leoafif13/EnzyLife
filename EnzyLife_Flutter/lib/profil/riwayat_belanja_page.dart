@@ -255,14 +255,12 @@ class _OrderCard extends StatelessWidget {
 
     return GestureDetector(
       onTap: () async {
-        final refresh = await Navigator.of(context).push(
+        await Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => DetailRiwayatBelanjaPage(order: order),
           ),
         );
-        if (refresh == true) {
-          onRefresh();
-        }
+        onRefresh();
       },
       child: Container(
         margin: const EdgeInsets.only(bottom: 14),
@@ -581,9 +579,7 @@ class _OrderActions extends StatelessWidget {
                           existingRating: item.existingRating,
                           existingComment: item.existingComment,
                           existingTags: item.existingTags,
-                          isPickup:
-                              order.metodePembayaran == 'COD' &&
-                              order.jenisCod == 'AMBIL_TEMPAT',
+                          isPickup: order.jenisCod == 'AMBIL_TEMPAT',
                         ),
                       ),
                     );
@@ -648,13 +644,14 @@ class _OrderActions extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.of(context).push(
+                    onPressed: () async {
+                      await Navigator.of(context).push(
                         MaterialPageRoute(
                           builder: (_) =>
                               DetailRiwayatBelanjaPage(order: order),
                         ),
                       );
+                      onRefresh();
                     },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.green500,
@@ -833,8 +830,6 @@ class _OrderActions extends StatelessWidget {
                                                   item.existingComment,
                                               existingTags: item.existingTags,
                                               isPickup:
-                                                  order.metodePembayaran ==
-                                                      'COD' &&
                                                   order.jenisCod ==
                                                       'AMBIL_TEMPAT',
                                             ),
@@ -877,8 +872,6 @@ class _OrderActions extends StatelessWidget {
                                               productId: prod.id,
                                               productImage: prod.image,
                                               isPickup:
-                                                  order.metodePembayaran ==
-                                                      'COD' &&
                                                   order.jenisCod ==
                                                       'AMBIL_TEMPAT',
                                             ),

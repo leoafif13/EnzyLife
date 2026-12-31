@@ -72,6 +72,7 @@ class ProductTracker {
   final Product? product;
   final List<TrackerLog> logs;
   final TrackerStats? stats;
+  final bool isPickup;
 
   ProductTracker({
     required this.id,
@@ -89,6 +90,7 @@ class ProductTracker {
     this.product,
     this.logs = const [],
     this.stats,
+    this.isPickup = false,
   });
 
   bool get isAktif => status == 'AKTIF' || status == 'PERPANJANGAN';
@@ -107,6 +109,9 @@ class ProductTracker {
     if (json['produk'] is Map) {
       parsedProduct = Product.fromJson(json['produk']);
     }
+
+    final bool parsedIsPickup = (json['pemesanan'] is Map) &&
+        json['pemesanan']['jenis_cod'] == 'AMBIL_TEMPAT';
 
     String tMulai = '';
     if (json['tanggal_mulai'] != null) {
@@ -144,6 +149,7 @@ class ProductTracker {
       product: parsedProduct,
       logs: parsedLogs,
       stats: statsJson != null ? TrackerStats.fromJson(statsJson) : null,
+      isPickup: parsedIsPickup,
     );
   }
 }

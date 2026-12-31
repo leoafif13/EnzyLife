@@ -167,12 +167,160 @@ public function cancel($id)
     }
 }
 
+public function resumePayment(Request $request, $id)
+{
+    $pemesanan = Pemesanan::with('pembayaran')
+        ->where('user_id', auth()->id())
+        ->where('id', $id)
+        ->firstOrFail();
+
+    if (in_array($pemesanan->status_pemesanan, ['DIPROSES', 'DIKEMAS', 'DIKIRIM', 'SIAP_DIAMBIL', 'SELESAI'], true)) {
+        return response()->json([
+            'success' => true,
+            'already_paid' => true,
+            'status_pemesanan' => $pemesanan->status_pemesanan,
+            'message' => 'Pembayaran pesanan ini sudah berhasil dikonfirmasi!',
+        ]);
+    }
+
+    if ($pemesanan->metode_pembayaran !== 'ONLINE' || $pemesanan->status_pemesanan !== 'MENUNGGU_PEMBAYARAN') {
+        return response()->json([
+            'success' => false,
+            'message' => 'Pesanan ini tidak dapat dibayar sekarang.',
+        ], 400);
+    }
+
+    $pembayaran = $pemesanan->pembayaran;
+    if (!$pembayaran) {
+        $pembayaran = Pembayaran::create([
+            'pemesanan_id' => $pemesanan->id,
+            'total_bayar' => $pemesanan->total_harga,
+            'status_pembayaran' => 'BELUM_DIBAYAR',
+            'payment_type' => 'ONLINE',
+        ]);
+    }
+
+    $midtrans = new MidtransService();
+    $forceNewToken = $request->boolean('force_new_token');
+
+    if ($pembayaran->midtrans_order_id) {
+        $statusResponse = $midtrans->getStatus($pembayaran->midtrans_order_id);
+
+        if ($statusResponse) {
+            $txStatus = strtolower($statusResponse->transaction_status ?? 'pending');
+
+            // Jika VA / pembayaran sebenarnya sudah dibayar di Midtrans, langsung selesaikan!
+            if (in_array($txStatus, ['settlement', 'capture'], true)) {
+                DB::beginTransaction();
+                try {
+                    $pemesanan->update([
+                        'status_pemesanan' => 'DIPROSES',
+                    ]);
+                    $pembayaran->update([
+                        'status_pembayaran' => 'SUDAH_DIBAYAR',
+                        'tanggal_pembayaran' => now(),
+                    ]);
+                    DB::commit();
+                } catch (\Exception $e) {
+                    DB::rollBack();
+                }
+
+                return response()->json([
+                    'success' => true,
+                    'already_paid' => true,
+                    'status_pemesanan' => 'DIPROSES',
+                    'message' => 'Pembayaran berhasil diverifikasi secara real-time!',
+                ]);
+            }
+
+            if ($txStatus === 'pending') {
+                if ($forceNewToken) {
+                    $midtrans->cancelTransaction($pembayaran->midtrans_order_id);
+                } else {
+                    $vaNumber = null;
+                    $bankName = null;
+
+                    if (!empty($statusResponse->va_numbers) && is_array($statusResponse->va_numbers)) {
+                        $firstVa = $statusResponse->va_numbers[0];
+                        $vaNumber = $firstVa->va_number ?? null;
+                        $bankName = isset($firstVa->bank) ? strtoupper($firstVa->bank) : null;
+                    } elseif (!empty($statusResponse->permata_va_number)) {
+                        $vaNumber = $statusResponse->permata_va_number;
+                        $bankName = 'PERMATA';
+                    } elseif (!empty($statusResponse->bill_key)) {
+                        $vaNumber = $statusResponse->bill_key;
+                        $bankName = 'MANDIRI';
+                    }
+
+                    if ($pembayaran->status_pembayaran === 'BELUM_DIBAYAR') {
+                        $pembayaran->update(['status_pembayaran' => 'PENDING']);
+                    }
+
+                    return response()->json([
+                        'success' => true,
+                        'already_paid' => false,
+                        'has_pending_payment' => true,
+                        'payment_type' => $statusResponse->payment_type ?? null,
+                        'bank' => $bankName,
+                        'va_number' => $vaNumber,
+                        'biller_code' => $statusResponse->biller_code ?? null,
+                        'snap_token' => $pembayaran->snap_token,
+                        'midtrans_order_id' => $pembayaran->midtrans_order_id,
+                    ]);
+                }
+            }
+        }
+    }
+
+    // Jika sebelumnya ditutup sebelum pilih metode pembayaran (404), kedaluwarsa/cancel, atau minta ganti metode:
+    // Buat Snap Token baru agar halaman pembayaran Midtrans bisa dibuka tanpa error!
+    try {
+        $midtransOrderId = 'ENZY-' . $pemesanan->id . '-' . time() . '-' . rand(10, 99);
+        $newSnapToken = $midtrans->createSnapToken([
+            'transaction_details' => [
+                'order_id' => $midtransOrderId,
+                'gross_amount' => (int) $pemesanan->total_harga,
+            ],
+            'customer_details' => [
+                'first_name' => auth()->user()->name,
+                'email' => auth()->user()->email,
+            ],
+        ]);
+
+        $pembayaran->update([
+            'snap_token' => $newSnapToken,
+            'midtrans_order_id' => $midtransOrderId,
+            'status_pembayaran' => 'BELUM_DIBAYAR',
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'already_paid' => false,
+            'has_pending_payment' => false,
+            'snap_token' => $newSnapToken,
+            'midtrans_order_id' => $midtransOrderId,
+        ]);
+    } catch (\Exception $e) {
+        return response()->json([
+            'success' => false,
+            'message' => 'Gagal menyiapkan sesi pembayaran Midtrans: ' . $e->getMessage(),
+        ], 500);
+    }
+}
+
 public function pay($id)
 {
     $pemesanan = Pemesanan::with('pembayaran')
         ->where('user_id', auth()->id())
         ->where('id', $id)
         ->firstOrFail();
+
+    if (in_array($pemesanan->status_pemesanan, ['DIPROSES', 'DIKEMAS', 'DIKIRIM', 'SIAP_DIAMBIL', 'SELESAI'], true)) {
+        return response()->json([
+            'success' => true,
+            'message' => 'Pembayaran berhasil diverifikasi!',
+        ]);
+    }
 
     if ($pemesanan->metode_pembayaran !== 'ONLINE' || $pemesanan->status_pemesanan !== 'MENUNGGU_PEMBAYARAN') {
         return response()->json([
@@ -186,12 +334,12 @@ public function pay($id)
     if (!$pembayaran || !$pembayaran->midtrans_order_id) {
         return response()->json([
             'success' => false,
-            'message' => 'Detail pembayaran tidak ditemukan. Silakan lakukan checkout ulang.',
+            'message' => 'Detail pembayaran tidak ditemukan. Silakan tekan Bayar Sekarang untuk memuat ulang sesi.',
         ], 400);
     }
 
     $isPaid = false;
-    $txStatus = 'pending';
+    $txStatus = 'belum_dipilih';
 
     if (request('simulate') === 'true' || request('simulate') === true) {
         $isPaid = true;
@@ -202,12 +350,12 @@ public function pay($id)
 
         if ($statusResponse) {
             $txStatus = strtolower($statusResponse->transaction_status ?? 'pending');
-            $isPaid = in_array($txStatus, ['settlement', 'capture']);
+            $isPaid = in_array($txStatus, ['settlement', 'capture'], true);
         }
     }
 
     if (!$isPaid) {
-        if (in_array($txStatus, ['expire', 'cancel', 'deny'])) {
+        if ($txStatus === 'expire') {
             DB::beginTransaction();
             try {
                 $pemesanan->update([
@@ -216,16 +364,20 @@ public function pay($id)
                 DB::commit();
                 return response()->json([
                     'success' => false,
-                    'message' => 'Transaksi pembayaran telah kedaluwarsa atau dibatalkan di Midtrans. Pesanan Anda otomatis dibatalkan.',
+                    'message' => 'Waktu pembayaran Virtual Account telah habis (kedaluwarsa). Pesanan otomatis dibatalkan.',
                 ], 400);
             } catch (\Exception $e) {
                 DB::rollBack();
             }
         }
 
+        $statusLabel = $txStatus === 'belum_dipilih'
+            ? 'Metode pembayaran belum dipilih'
+            : 'Status: ' . strtoupper($txStatus);
+
         return response()->json([
             'success' => false,
-            'message' => 'Pembayaran belum diselesaikan. Status saat ini: ' . strtoupper($txStatus) . '. Silakan selesaikan pembayaran di halaman Midtrans terlebih dahulu.',
+            'message' => 'Pembayaran belum diselesaikan (' . $statusLabel . '). Anda dapat melanjutkannya kapan saja di Riwayat Belanja.',
         ], 400);
     }
 
@@ -254,5 +406,35 @@ public function pay($id)
         ], 500);
     }
 }
-   
+    public function statusCheck()
+    {
+        $userId = auth()->id();
+
+        $orders = Pemesanan::with('detailPemesanan.produk:id,nama')
+            ->where('user_id', $userId)
+            ->select(['id', 'status_pemesanan', 'metode_pembayaran', 'jenis_cod', 'updated_at'])
+            ->orderBy('id', 'desc')
+            ->limit(30)
+            ->get()
+            ->map(function ($order) {
+                $firstProduct = $order->detailPemesanan->first()?->produk?->nama ?? 'Produk Eco Enzyme';
+                $otherCount = max(0, $order->detailPemesanan->count() - 1);
+                $summary = $otherCount > 0
+                    ? "{$firstProduct} (+{$otherCount} produk lainnya)"
+                    : $firstProduct;
+
+                return [
+                    'id' => $order->id,
+                    'status_pemesanan' => $order->status_pemesanan,
+                    'produk_ringkasan' => $summary,
+                    'updated_at' => $order->updated_at?->toIso8601String(),
+                ];
+            });
+
+        return response()->json([
+            'success' => true,
+            'user_id' => $userId,
+            'data' => $orders,
+        ]);
+    }
 }

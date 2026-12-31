@@ -207,19 +207,28 @@ class AuthController extends Controller
         $token = $request->id_token;
 
         try {
-            // Coba verifikasi sebagai id_token dahulu
-            $response = Http::get('https://oauth2.googleapis.com/tokeninfo', [
+            // 1. Coba verifikasi sebagai id_token dahulu (umumnya Android)
+            $response = Http::timeout(10)->get('https://oauth2.googleapis.com/tokeninfo', [
                 'id_token' => $token,
             ]);
 
-            // Jika gagal, coba verifikasi sebagai access_token
-            if ($response->failed()) {
-                $response = Http::get('https://oauth2.googleapis.com/tokeninfo', [
+            // 2. Jika gagal atau email kosong, coba sebagai access_token ke userinfo (mengembalikan email + name)
+            if ($response->failed() || empty($response->json('email'))) {
+                $response = Http::timeout(10)->withToken($token)->get('https://www.googleapis.com/oauth2/v3/userinfo');
+            }
+
+            // 3. Fallback terakhir: verifikasi access_token lewat tokeninfo
+            if ($response->failed() || empty($response->json('email'))) {
+                $response = Http::timeout(10)->get('https://oauth2.googleapis.com/tokeninfo', [
                     'access_token' => $token,
                 ]);
             }
 
             if ($response->failed()) {
+                Log::warning('Google token verification failed', [
+                    'status' => $response->status(),
+                    'body' => $response->body(),
+                ]);
                 return response()->json([
                     'message' => 'Token Google tidak valid atau kedaluwarsa'
                 ], 400);

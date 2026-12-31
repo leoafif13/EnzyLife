@@ -56,8 +56,13 @@ static const _items = [
           ),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final totalWidth = constraints.maxWidth;
-              final itemWidth  = totalWidth / _items.length;
+              const horizontalMargin = 8.0;
+              final usableWidth =
+                  (constraints.maxWidth - horizontalMargin * 2).clamp(0.0, double.infinity);
+              final unselectedWidth = (usableWidth * 0.16).floorToDouble();
+              final selectedWidth =
+                  (usableWidth - unselectedWidth * (_items.length - 1))
+                      .clamp(0.0, double.infinity);
 
               return Stack(
                 alignment: Alignment.center,
@@ -66,11 +71,11 @@ static const _items = [
                   AnimatedPositioned(
                     duration: const Duration(milliseconds: 280),
                     curve: Curves.easeOutCubic,
-                    left: currentIndex * itemWidth + 8,
+                    left: horizontalMargin + currentIndex * unselectedWidth,
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 280),
                       curve: Curves.easeOutCubic,
-                      width: itemWidth - 16,
+                      width: selectedWidth,
                       height: _pillHeight,
                       decoration: BoxDecoration(
                         color: AppColors.green500,
@@ -87,15 +92,19 @@ static const _items = [
                   ),
 
                   // ── Nav items ───────────────────────────
-                  Row(
-                    children: List.generate(_items.length, (i) {
-                      final selected = i == currentIndex;
-                      return Expanded(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => onTap(i),
-                          child: SizedBox(
-                            height: double.infinity,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: horizontalMargin),
+                    child: Row(
+                      children: List.generate(_items.length, (i) {
+                        final selected = i == currentIndex;
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 280),
+                          curve: Curves.easeOutCubic,
+                          width: selected ? selectedWidth : unselectedWidth,
+                          height: double.infinity,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => onTap(i),
                             child: AnimatedSwitcher(
                               duration: const Duration(milliseconds: 200),
                               child: selected
@@ -103,9 +112,9 @@ static const _items = [
                                   : _UnselectedItem(item: _items[i], key: ValueKey('uns_$i')),
                             ),
                           ),
-                        ),
-                      );
-                    }),
+                        );
+                      }),
+                    ),
                   ),
                 ],
               );
@@ -124,26 +133,32 @@ class _SelectedItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(item.icon, size: 20, color: Colors.white),
-        const SizedBox(width: 4),
-        Flexible(
-          child: Text(
-            item.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            softWrap: false,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.1,
-            ),
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(item.icon, size: 20, color: Colors.white),
+              const SizedBox(width: 6),
+              Text(
+                item.label,
+                maxLines: 1,
+                softWrap: false,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.1,
+                ),
+              ),
+            ],
           ),
         ),
-      ],
+      ),
     );
   }
 }

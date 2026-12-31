@@ -473,7 +473,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                   verifyRes?['message'] ??
                       'Pembayaran belum diselesaikan. Anda dapat membayar nanti di Riwayat Belanja.',
                 ),
-                backgroundColor: Colors.orange[850],
+                backgroundColor: Colors.orange[800],
                 behavior: SnackBarBehavior.floating,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),

@@ -16,6 +16,7 @@ class UlasanScreen extends StatefulWidget {
   final String? existingTags;
   final bool isPickup;
   final int? trackerId;
+  final bool isSimulation;
 
   const UlasanScreen({
     super.key,
@@ -28,6 +29,7 @@ class UlasanScreen extends StatefulWidget {
     this.existingTags,
     this.isPickup = false,
     this.trackerId,
+    this.isSimulation = false,
   });
 
   @override
@@ -37,12 +39,48 @@ class UlasanScreen extends StatefulWidget {
 class _UlasanScreenState extends State<UlasanScreen> {
   int _rating          = 0;
   bool _isLoading      = false;
+  bool _isEditing      = false;
   final _komentarAromaCtrl = TextEditingController();
   final _komentarPengirimanCtrl = TextEditingController();
   final List<String>   _selectedAromaTags = [];
   final List<String>   _selectedPengirimanTags = [];
 
-  bool get _isReadOnly => widget.existingRating != null;
+  bool get _isReadOnly => widget.existingRating != null && !_isEditing && !widget.isSimulation;
+
+  static final RegExp _forbiddenWordsRegex = RegExp(
+    r'\b(?:'
+    r'ujaran\s+kebencian|agama\s+sesat|aliran\s+sesat|kristen\s+sesat|islam\s+sesat|'
+    r'anti\s+islam|anti\s+kristen|anti\s+katolik|anti\s+hindu|anti\s+budha|anti\s+cina|'
+    r'dasar\s+cina|cina\s+babi|cina\s+bangsat|yahudi\s+laknat|haram\s+jadah|anak\s+haram|bakar\s+hidup|'
+    r'sara|rasis|rasisme|kafir|kapir|negro|nigger|chink|'
+    r'anjing|anjir|anjrit|anying|anjg|ajg|babi|bangsat|bgst|bajingan|keparat|brengsek|kampret|kunyuk|'
+    r'monyet|bedebah|celeng|asu|jancok|jancuk|dancok|cuk|cok|kontol|kntl|memek|mmk|ngentot|entot|'
+    r'peju|perek|pelacur|lonte|jablay|sundal|bego|bodoh|goblok|goblog|tolol|idiot|dungu|sinting|geblek|'
+    r'taik|sialan|fuck|shit|bitch|asshole|bastard|'
+    r'pelecehan|perkosa|pemerkosa|mesum|cabul|sange|bokep|porno|bugil|telanjang|nenen|toket|pentil|titit|peler|jembut'
+    r')\b',
+    caseSensitive: false,
+  );
+
+  static bool _containsForbiddenContent(String text) {
+    if (text.trim().isEmpty) return false;
+    final lower = text.toLowerCase();
+    final collapsed = lower.replaceAllMapped(RegExp(r'(.)\1{2,}'), (m) => m.group(1)!);
+    final leet = lower
+        .replaceAll('0', 'o')
+        .replaceAll('1', 'i')
+        .replaceAll('3', 'e')
+        .replaceAll('4', 'a')
+        .replaceAll('5', 's')
+        .replaceAll('@', 'a')
+        .replaceAll('\$', 's');
+    final leetCollapsed = leet.replaceAllMapped(RegExp(r'(.)\1{2,}'), (m) => m.group(1)!);
+
+    return _forbiddenWordsRegex.hasMatch(lower) ||
+        _forbiddenWordsRegex.hasMatch(collapsed) ||
+        _forbiddenWordsRegex.hasMatch(leet) ||
+        _forbiddenWordsRegex.hasMatch(leetCollapsed);
+  }
 
   // Tag cepat
   static const _quickTagsAroma = [
@@ -107,8 +145,13 @@ class _UlasanScreenState extends State<UlasanScreen> {
     final komentarAromaText = _komentarAromaCtrl.text.trim();
     String finalAroma = komentarAromaText;
     if (_selectedAromaTags.isNotEmpty) {
-      final tagsStr = _selectedAromaTags.join(', ');
-      finalAroma = finalAroma.isNotEmpty ? '$finalAroma ($tagsStr)' : tagsStr;
+      final missingTags = _selectedAromaTags
+          .where((t) => !finalAroma.contains(t))
+          .toList();
+      if (missingTags.isNotEmpty) {
+        final tagsStr = missingTags.join(', ');
+        finalAroma = finalAroma.isNotEmpty ? '$finalAroma ($tagsStr)' : tagsStr;
+      }
     }
 
     if (finalAroma.isEmpty || finalAroma.length < 3) {
@@ -127,9 +170,82 @@ class _UlasanScreenState extends State<UlasanScreen> {
     if (!widget.isPickup) {
       finalPengiriman = _komentarPengirimanCtrl.text.trim();
       if (_selectedPengirimanTags.isNotEmpty) {
-        final tagsStr = _selectedPengirimanTags.join(', ');
-        finalPengiriman = finalPengiriman.isNotEmpty ? '$finalPengiriman ($tagsStr)' : tagsStr;
+        final missingTags = _selectedPengirimanTags
+            .where((t) => !finalPengiriman.contains(t))
+            .toList();
+        if (missingTags.isNotEmpty) {
+          final tagsStr = missingTags.join(', ');
+          finalPengiriman = finalPengiriman.isNotEmpty ? '$finalPengiriman ($tagsStr)' : tagsStr;
+        }
       }
+    }
+
+    if (_containsForbiddenContent(komentarAromaText) ||
+        _containsForbiddenContent(finalPengiriman)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'Komentar tidak boleh mengandung unsur SARA, ujaran kebencian, kata kasar, atau pelecehan.',
+          ),
+          backgroundColor: Colors.red[600],
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+      return;
+    }
+
+    // Mode Simulasi Tracker: jangan kirim atau simpan ke database sama sekali!
+    if (widget.isSimulation) {
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: const BoxDecoration(color: AppColors.green50, shape: BoxShape.circle),
+                child: const Icon(Icons.science_rounded, size: 38, color: AppColors.green500),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Simulasi Ulasan Berhasil!',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppColors.text1),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Ini adalah preview mode simulasi. Ulasan tidak dikirim ke database sehingga pesanan asli Anda tetap bisa diulas secara nyata.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: Colors.grey[600], height: 1.5),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    Navigator.of(context).pop(false);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.green500,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('Selesai Preview', style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      return;
     }
 
     setState(() => _isLoading = true);
@@ -231,6 +347,33 @@ class _UlasanScreenState extends State<UlasanScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+
+                  if (widget.isSimulation)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.shade50,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.amber.shade400),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.science_rounded, color: Colors.amber.shade800, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Mode Simulasi (Demo) — Ulasan tidak disimpan ke database.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.amber.shade900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
 
                   if (widget.trackerId != null)
                     Container(
@@ -561,37 +704,55 @@ class _UlasanScreenState extends State<UlasanScreen> {
             ),
           ),
 
-          // ── Tombol kirim ─────────────────────
-          if (!_isReadOnly)
-            Container(
-              decoration: BoxDecoration(
-                color: AppColors.bgCard,
-                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08),
-                    blurRadius: 12, offset: const Offset(0, -2))],
-              ),
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-              child: SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  onPressed: _isLoading ? null : _kirim,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.green500,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: AppColors.green500.withOpacity(0.5),
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
-                  ),
-                  child: _isLoading
-                      ? const SizedBox(width: 22, height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2.5,
-                              color: Colors.white))
-                      : const Text('Kirim Ulasan',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                ),
-              ),
+          // ── Tombol kirim / ubah ─────────────────────
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.bgCard,
+              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08),
+                  blurRadius: 12, offset: const Offset(0, -2))],
             ),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+            child: SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: _isReadOnly
+                  ? OutlinedButton.icon(
+                      onPressed: () => setState(() => _isEditing = true),
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: const Text(
+                        'Ubah Ulasan',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.green700,
+                        side: const BorderSide(color: AppColors.green500, width: 1.5),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    )
+                  : ElevatedButton(
+                      onPressed: _isLoading ? null : _kirim,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.green500,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: AppColors.green500.withOpacity(0.5),
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
+                      ),
+                      child: _isLoading
+                          ? const SizedBox(width: 22, height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2.5,
+                                  color: Colors.white))
+                          : Text(
+                              widget.isSimulation
+                                  ? 'Simulasikan Kirim Ulasan'
+                                  : (_isEditing ? 'Simpan Perubahan Ulasan' : 'Kirim Ulasan'),
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                    ),
+            ),
+          ),
         ],
       ),
     );

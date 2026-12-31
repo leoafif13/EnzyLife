@@ -383,12 +383,60 @@ class ApiService {
         body: body,
       );
 
-      if (response.statusCode == 200 || response.statusCode == 400) {
+      if (response.statusCode == 200 ||
+          response.statusCode == 400 ||
+          response.statusCode == 500) {
         return jsonDecode(response.body);
       }
       return null;
     } catch (e) {
       print('Error payOrder: $e');
+      return null;
+    }
+  }
+
+  static Future<Map<String, dynamic>?> resumeOrderPayment(
+    int orderId, {
+    bool forceNewToken = false,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final body = forceNewToken
+          ? {'force_new_token': 'true'}
+          : <String, String>{};
+      final response = await http.post(
+        Uri.parse('$_baseUrl/orders/$orderId/resume-payment'),
+        headers: headers,
+        body: body,
+      );
+
+      if (response.statusCode == 200 ||
+          response.statusCode == 400 ||
+          response.statusCode == 500) {
+        return jsonDecode(response.body);
+      }
+      return null;
+    } catch (e) {
+      print('Error resumeOrderPayment: $e');
+      return null;
+    }
+  }
+
+  static Future<Map<String, dynamic>?> checkOrderStatuses() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$_baseUrl/orders/status-check'),
+        headers: await _authHeaders(),
+      );
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data is Map<String, dynamic> && data['success'] == true) {
+          return data;
+        }
+      }
+      return null;
+    } catch (e) {
       return null;
     }
   }
@@ -444,6 +492,7 @@ class ApiService {
       if (response.statusCode == 200 ||
           response.statusCode == 201 ||
           response.statusCode == 400 ||
+          response.statusCode == 422 ||
           response.statusCode == 500) {
         return jsonDecode(response.body);
       }
@@ -736,6 +785,73 @@ class ApiService {
     }
   }
 
+  /// Ubah jam pengingat rutinitas secara mandiri
+  static Future<Map<String, dynamic>?> updateRoutineReminderTime(
+    String jamPengingat, {
+    int? trackerId,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      headers['Content-Type'] = 'application/json';
+
+      final response = await http.put(
+        Uri.parse('$_baseUrl/routines/reminder-time'),
+        headers: headers,
+        body: jsonEncode({
+          'jam_pengingat': jamPengingat,
+          if (trackerId != null) 'tracker_id': trackerId,
+        }),
+      );
+
+      return jsonDecode(response.body);
+    } catch (e) {
+      print('Error updateRoutineReminderTime: $e');
+      return null;
+    }
+  }
+
+  // =====================================================
+  // AI PERCAKAPAN
+  // =====================================================
+
+  static Future<Map<String, dynamic>?> getAiConversations() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$_baseUrl/percakapan'),
+        headers: await _authHeaders(),
+      );
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+
+      print('Get AI conversations: ${response.statusCode} ${response.body}');
+      return null;
+    } catch (e) {
+      print('Error getAiConversations: $e');
+      return null;
+    }
+  }
+
+  static Future<Map<String, dynamic>?> createAiConversation() async {
+    try {
+      final response = await http.post(
+        Uri.parse('$_baseUrl/percakapan'),
+        headers: await _authHeaders(),
+      );
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+
+      print('Create AI conversation: ${response.statusCode} ${response.body}');
+      return null;
+    } catch (e) {
+      print('Error createAiConversation: $e');
+      return null;
+    }
+  }
+
   static Future<Map<String, dynamic>?> sendAiMessage({
     required int conversationId,
     required String pertanyaan,
@@ -913,6 +1029,29 @@ class ApiService {
       return jsonDecode(response.body);
     } catch (e) {
       print('Error submitWeeklyRecap: $e');
+      return null;
+    }
+  }
+
+  /// Mulai ulang minggu berjalan dari Hari 1/7 saat 7 hari penuh tanpa catatan
+  static Future<Map<String, dynamic>?> restartRoutineCycle({
+    int? trackerId,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      headers['Content-Type'] = 'application/json';
+
+      final response = await http.post(
+        Uri.parse('$_baseUrl/routines/restart-cycle'),
+        headers: headers,
+        body: jsonEncode({
+          if (trackerId != null) 'tracker_id': trackerId,
+        }),
+      );
+
+      return jsonDecode(response.body);
+    } catch (e) {
+      print('Error restartRoutineCycle: $e');
       return null;
     }
   }

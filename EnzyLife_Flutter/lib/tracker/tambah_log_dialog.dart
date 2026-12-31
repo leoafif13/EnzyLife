@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../app_color.dart';
 import '../services/api_service.dart';
+import '../widgets/enzy_time_picker.dart';
 
 class TambahLogDialog extends StatefulWidget {
   final int trackerId;
@@ -60,21 +61,10 @@ class _TambahLogDialogState extends State<TambahLogDialog> {
   }
 
   Future<void> _pickTime() async {
-    final picked = await showTimePicker(
+    final picked = await showEnzyTimePicker(
       context: context,
       initialTime: _selectedTime,
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: AppColors.green500,
-              onPrimary: Colors.white,
-              onSurface: AppColors.text1,
-            ),
-          ),
-          child: child!,
-        );
-      },
+      helpText: 'Pilih Waktu Pemakaian',
     );
     if (picked != null) {
       setState(() => _selectedTime = picked);
